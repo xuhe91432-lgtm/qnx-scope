@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <sched.h>
+#include <semaphore.h>
 #include <time.h>
 
 #ifdef __QNX__
@@ -16,10 +17,11 @@
 #include <devctl.h>
 
 static pthread_mutex_t g_nopi_mutex;
+static sem_t g_low_start_sem;
+static sem_t g_low_ready_sem;
+static sem_t g_med_start_sem;
+
 static int g_pi_chid = -1;
-static volatile int g_lab_trigger = 0;
-static volatile int g_low_in_critical = 0;
-static volatile int g_med_spin = 0;
 static volatile int32_t g_observed_low_prio = 12;
 
 static void pin_to_cpu0_fifo(int prio, const char *name) {
@@ -42,7 +44,6 @@ static void busy_wait_us(uint32_t us) {
 }
 
 static int32_t read_self_effective_prio(void) {
-    /* Query QNX kernel for our true effective (possibly PI-boosted) priority */
     char path[64];
     snprintf(path, sizeof(path), "/proc/%d/as", getpid());
     int fd = open(path, O_RDONLY);
@@ -70,16 +71,11 @@ static void *pi_medium_thread(void *arg) {
     pin_to_cpu0_fifo(20, "qscope_med_p20");
 
     while (1) {
-        if (g_med_spin) {
-            scope_lab_cmd_t cmd;
-            scope_state_get_lab_cmd(&cmd);
-            uint32_t load_us = cmd.cpu_load_us > 0 ? cmd.cpu_load_us : 4500;
-            g_med_spin = 0;
-            busy_wait_us(load_us);
-        } else {
-            struct timespec ts = {0, 5000000L}; /* 5ms */
-            nanosleep(&ts, NULL);
-        }
+        sem_wait(&g_med_start_sem);
+        scope_lab_cmd_t cmd;
+        scope_state_get_lab_cmd(&cmd);
+        uint32_t load_us = cmd.cpu_load_us > 0 ? cmd.cpu_load_us : 4500;
+        busy_wait_us(load_us);
     }
     return NULL;
 }
@@ -90,21 +86,14 @@ static void *pi_low_nopi_thread(void *arg) {
     pin_to_cpu0_fifo(12, "qscope_low_nopi");
 
     while (1) {
-        scope_lab_cmd_t cmd;
-        scope_state_get_lab_cmd(&cmd);
-        if (cmd.mode == LAB_MODE_INVERSION_NO_PI && g_lab_trigger == 1) {
-            pthread_mutex_lock(&g_nopi_mutex);
-            g_low_in_critical = 1;
-            /* Short 180us critical section: preempted by Medium(20) because NO PI */
-            busy_wait_us(180);
-            g_observed_low_prio = read_self_effective_prio();
-            g_low_in_critical = 0;
-            pthread_mutex_unlock(&g_nopi_mutex);
-            g_lab_trigger = 0;
-        } else {
-            struct timespec ts = {0, 10000000L}; /* 10ms */
-            nanosleep(&ts, NULL);
-        }
+        sem_wait(&g_low_start_sem);
+        pthread_mutex_lock(&g_nopi_mutex);
+        /* Signal High(28) that Low(12) now owns the non-PI mutex */
+        sem_post(&g_low_ready_sem);
+        /* Short 180us critical section: preempted by Medium(20) because NO PI */
+        busy_wait_us(180);
+        g_observed_low_prio = read_self_effective_prio();
+        pthread_mutex_unlock(&g_nopi_mutex);
     }
     return NULL;
 }
@@ -120,7 +109,7 @@ static void *pi_low_qnx_server(void *arg) {
         if (rcvid <= 0) {
             continue;
         }
-        /* At this exact instant, QNX Neutrino has boosted our effective priority to 28! */
+        /* QNX Neutrino has atomically boosted our effective priority to 28! */
         busy_wait_us(180);
         int32_t eff = read_self_effective_prio();
         g_observed_low_prio = eff;
@@ -145,28 +134,26 @@ static void *pi_high_thread(void *arg) {
         scope_state_get_lab_cmd(&cmd);
 
         if (cmd.mode == LAB_MODE_INVERSION_NO_PI) {
-            g_lab_trigger = 1;
-            /* Give Low(12) a brief window to acquire mutex */
-            struct timespec yield_ts = {0, 2000000L}; /* 2ms */
-            nanosleep(&yield_ts, NULL);
+            /* 1. Wake Low(12) and wait until it deterministically owns g_nopi_mutex */
+            sem_post(&g_low_start_sem);
+            sem_wait(&g_low_ready_sem);
 
-            if (g_low_in_critical) {
-                /* Release Medium(20) interferer, then attempt lock as High(28) */
-                g_med_spin = 1;
-                uint64_t t0 = scope_now_ns();
-                pthread_mutex_lock(&g_nopi_mutex);
-                uint64_t t1 = scope_now_ns();
-                pthread_mutex_unlock(&g_nopi_mutex);
+            /* 2. Release Medium(20) CPU interferer, then immediately request mutex as High(28) */
+            sem_post(&g_med_start_sem);
+            uint64_t t0 = scope_now_ns();
+            pthread_mutex_lock(&g_nopi_mutex);
+            uint64_t t1 = scope_now_ns();
+            pthread_mutex_unlock(&g_nopi_mutex);
 
-                double wait_us = (double)(t1 - t0) / 1000.0;
-                scope_state_record_lab(g_observed_low_prio, wait_us, false);
-            }
+            double wait_us = (double)(t1 - t0) / 1000.0;
+            scope_state_record_lab(g_observed_low_prio, wait_us, false);
+
             struct timespec pause_ts = {0, 120000000L}; /* 120ms */
             nanosleep(&pause_ts, NULL);
 
         } else if (cmd.mode == LAB_MODE_QNX_PI_GUARD) {
-            /* Trigger Medium(20) interferer AND immediately send QNX MsgSend to Low(12) */
-            g_med_spin = 1;
+            /* Release Medium(20) interferer AND immediately send QNX MsgSend to Low(12) */
+            sem_post(&g_med_start_sem);
             uint32_t req = 1;
             int32_t eff_prio = 12;
 
@@ -190,6 +177,10 @@ static void *pi_high_thread(void *arg) {
 }
 
 int scope_pi_lab_start(void) {
+    sem_init(&g_low_start_sem, 0, 0);
+    sem_init(&g_low_ready_sem, 0, 0);
+    sem_init(&g_med_start_sem, 0, 0);
+
     pthread_mutexattr_t mattr;
     pthread_mutexattr_init(&mattr);
     pthread_mutexattr_setprotocol(&mattr, PTHREAD_PRIO_NONE);

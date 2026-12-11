@@ -20,7 +20,7 @@ static scope_sysinfo_t  g_sysinfo;
 static scope_lab_cmd_t  g_lab_cmd = {
     .mode = LAB_MODE_IDLE,
     .cpu_load_us = 4500,
-    .deadline_us = 500
+    .deadline_us = 1000
 };
 
 static double   g_ipc_ring[QNX_SCOPE_HISTORY_WINDOW];
@@ -70,11 +70,11 @@ void scope_state_init(void) {
     struct utsname u;
     memset(&g_sysinfo, 0, sizeof(g_sysinfo));
     if (uname(&u) == 0) {
-        snprintf(g_sysinfo.sysname, sizeof(g_sysinfo.sysname), "%s", u.sysname);
-        snprintf(g_sysinfo.release, sizeof(g_sysinfo.release), "%s", u.release);
-        snprintf(g_sysinfo.version, sizeof(g_sysinfo.version), "%s", u.version);
-        snprintf(g_sysinfo.machine, sizeof(g_sysinfo.machine), "%s", u.machine);
-        snprintf(g_sysinfo.nodename, sizeof(g_sysinfo.nodename), "%s", u.nodename);
+        snprintf(g_sysinfo.sysname, sizeof(g_sysinfo.sysname), "%.31s", u.sysname);
+        snprintf(g_sysinfo.release, sizeof(g_sysinfo.release), "%.31s", u.release);
+        snprintf(g_sysinfo.version, sizeof(g_sysinfo.version), "%.63s", u.version);
+        snprintf(g_sysinfo.machine, sizeof(g_sysinfo.machine), "%.31s", u.machine);
+        snprintf(g_sysinfo.nodename, sizeof(g_sysinfo.nodename), "%.63s", u.nodename);
     } else {
         snprintf(g_sysinfo.sysname, sizeof(g_sysinfo.sysname), "QNX");
         snprintf(g_sysinfo.release, sizeof(g_sysinfo.release), "8.0.0");

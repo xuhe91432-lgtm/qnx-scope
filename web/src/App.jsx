@@ -18,7 +18,7 @@ export default function App() {
   const [frame, setFrame] = useState(null);
   const [samples, setSamples] = useState([]);
   const [cpuLoadUs, setCpuLoadUs] = useState(4500);
-  const [deadlineUs, setDeadlineUs] = useState(500);
+  const [deadlineUs, setDeadlineUs] = useState(1000);
 
   useEffect(() => {
     let closed = false;

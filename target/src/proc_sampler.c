@@ -7,6 +7,7 @@
 #include <ctype.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
 
 #ifdef __QNX__
 #include <sys/procfs.h>
@@ -56,7 +57,7 @@ int scope_proc_sample(scope_proc_entry_t *entries, size_t max_entries) {
                 raw[r] = '\0';
                 char *slash = strrchr(raw, '/');
                 const char *base = slash ? (slash + 1) : raw;
-                snprintf(exe_name, sizeof(exe_name), "%s", base);
+                snprintf(exe_name, sizeof(exe_name), "%.47s", base);
                 /* Strip trailing newline if any */
                 for (char *p = exe_name; *p; ++p) {
                     if (*p == '\n' || *p == '\r') *p = '\0';
