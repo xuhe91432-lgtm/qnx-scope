@@ -1,0 +1,13 @@
+{
+  "name": "qnx-scope-bridge",
+  "version": "1.0.0",
+  "description": "Host TCP-to-WebSocket telemetry bridge for QNX-Scope (QNX 8.0 Target -> HUD Console)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/bridge.test.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

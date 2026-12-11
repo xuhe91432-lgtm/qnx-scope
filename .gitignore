@@ -1,0 +1,11 @@
+node_modules/
+web/dist/
+bridge/.env
+target/build/
+target/qnx-scope-agent
+target/qnx-scope-agent-x86_64
+target/qnx-scope-agent-aarch64
+*.o
+*.log
+.DS_Store
+Thumbs.db
